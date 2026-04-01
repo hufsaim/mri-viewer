@@ -4,555 +4,652 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MRI Multi-View Viewer</title>
-
-  <!-- NiiVue: WebGL NIfTI viewer (runs entirely in browser) -->
-  <script src="https://cdn.jsdelivr.net/npm/@niivue/niivue/dist/niivue.umd.min.js"></script>
-
+  <script src="https://cdn.jsdelivr.net/npm/nifti-reader-js/release/nifti-reader.min.js"></script>
   <style>
-    /* ── Reset & base ─────────────────────────────────────────── */
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      background: #2b2b2b;
-      color: #ccc;
+      background: #2b2b2b; color: #ccc;
       font-family: Helvetica, Arial, sans-serif;
-      display: flex;
-      flex-direction: column;
-      height: 100dvh;
-      overflow: hidden;
+      display: flex; flex-direction: column;
+      height: 100dvh; overflow: hidden;
     }
 
-    /* ── Toolbar ─────────────────────────────────────────────── */
+    /* ── Toolbar ───────────────────────────────────────────── */
     #toolbar {
-      background: #3c3f41;
-      padding: 5px 12px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      border-bottom: 1px solid #555;
-      flex-shrink: 0;
-      flex-wrap: wrap;
+      background: #3c3f41; padding: 5px 12px;
+      display: flex; align-items: center; gap: 8px;
+      border-bottom: 1px solid #555; flex-shrink: 0; flex-wrap: wrap;
     }
-
     .btn-primary {
       background: #2d7dd2; color: white; border: none;
       padding: 6px 14px; border-radius: 4px; cursor: pointer;
-      font-size: 13px; font-weight: bold; transition: background .15s;
+      font-size: 13px; font-weight: bold;
     }
     .btn-primary:hover { background: #1a5fa8; }
-
-    .sep { color: #555; user-select: none; padding: 0 2px; }
-
+    .sep { color: #555; padding: 0 2px; user-select: none; }
     .btn-view {
       background: #515658; color: #ddd; border: none;
-      padding: 5px 12px; border-radius: 4px; cursor: pointer;
-      font-size: 12px; transition: background .15s;
+      padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;
     }
     .btn-view:hover:not(.active) { background: #666; }
     .btn-view.active { background: #2d7dd2; color: white; }
 
-    /* ── Main layout ─────────────────────────────────────────── */
-    #main {
-      display: flex;
-      flex: 1;
-      overflow: hidden;
-    }
+    /* ── Main layout ───────────────────────────────────────── */
+    #main { display: flex; flex: 1; overflow: hidden; min-height: 0; }
 
-    /* ── Canvas area ─────────────────────────────────────────── */
-    #canvas-wrap {
-      flex: 1;
-      background: black;
-      position: relative;
-      overflow: hidden;
+    /* ── Canvas area ───────────────────────────────────────── */
+    #canvas-area {
+      flex: 1; display: flex; background: #111;
+      overflow: hidden; position: relative; min-width: 0;
     }
-
-    #gl {
-      display: block;
-      width: 100%;
-      height: 100%;
+    .panel {
+      flex: 1; position: relative; overflow: hidden;
+      border-right: 1px solid #2a2a2a; cursor: crosshair; min-width: 0;
     }
+    .panel:last-of-type { border-right: none; }
+    .panel canvas { position: absolute; inset: 0; display: block; }
 
     /* Drop overlay */
     #drop-overlay {
-      display: none;
-      position: absolute;
-      inset: 0;
-      background: rgba(45, 125, 210, 0.25);
-      border: 3px dashed #2d7dd2;
-      align-items: center;
-      justify-content: center;
-      font-size: 22px;
-      color: #5aabf5;
-      pointer-events: none;
-      z-index: 20;
+      display: none; position: absolute; inset: 0;
+      background: rgba(45,125,210,.2); border: 3px dashed #2d7dd2;
+      align-items: center; justify-content: center;
+      font-size: 20px; color: #5aabf5; pointer-events: none; z-index: 20;
     }
     #drop-overlay.show { display: flex; }
 
-    /* Loading spinner */
+    /* Loading */
     #loading {
-      display: none;
-      position: absolute;
-      inset: 0;
-      background: rgba(0,0,0,.55);
-      align-items: center;
-      justify-content: center;
-      flex-direction: column;
-      gap: 16px;
-      z-index: 30;
-      color: #aaa;
-      font-size: 14px;
+      display: none; position: absolute; inset: 0;
+      background: rgba(0,0,0,.6);
+      align-items: center; justify-content: center;
+      flex-direction: column; gap: 14px; z-index: 30; color: #aaa; font-size: 14px;
     }
     #loading.show { display: flex; }
-
     .spinner {
-      width: 40px; height: 40px;
-      border: 4px solid #444;
-      border-top-color: #2d7dd2;
-      border-radius: 50%;
-      animation: spin .8s linear infinite;
+      width: 36px; height: 36px; border: 4px solid #444;
+      border-top-color: #2d7dd2; border-radius: 50%;
+      animation: spin .7s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* Welcome text */
+    /* Welcome */
     #welcome {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      color: #555;
-      pointer-events: none;
-      z-index: 5;
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 10px; color: #444; pointer-events: none; z-index: 5;
     }
-    #welcome .icon { font-size: 56px; }
-    #welcome .title { font-size: 18px; font-weight: bold; }
-    #welcome .hint  { font-size: 13px; }
+    #welcome .wicon  { font-size: 52px; }
+    #welcome .wtitle { font-size: 18px; font-weight: bold; }
+    #welcome .whint  { font-size: 13px; }
 
-    /* ── Sidebar ─────────────────────────────────────────────── */
+    /* ── Sidebar ───────────────────────────────────────────── */
     #sidebar {
-      width: 248px;
-      background: #3c3f41;
-      display: flex;
-      flex-direction: column;
-      overflow-y: auto;
-      flex-shrink: 0;
-      padding: 0 0 16px 0;
+      width: 252px; background: #3c3f41;
+      display: flex; flex-direction: column;
+      overflow-y: auto; flex-shrink: 0;
     }
-
-    .section-title {
-      font-size: 10px;
-      font-weight: bold;
-      color: #bbb;
-      text-transform: uppercase;
-      letter-spacing: .7px;
-      padding: 14px 14px 4px;
-      border-bottom: 1px solid #555;
-      margin-bottom: 6px;
+    .sec {
+      font-size: 10px; font-weight: bold; color: #bbb;
+      text-transform: uppercase; letter-spacing: .6px;
+      padding: 12px 14px 4px; border-bottom: 1px solid #555; margin-bottom: 6px;
     }
-
     .pad { padding: 0 14px; }
-
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 3px 14px;
-    }
-
+    .row { display: flex; align-items: center; gap: 8px; padding: 3px 14px; }
     .row label { font-size: 12px; cursor: pointer; }
-
-    input[type="checkbox"] { accent-color: #2d7dd2; cursor: pointer; }
-
-    .slider-label {
-      font-size: 11px;
-      color: #aaa;
-      margin-bottom: 3px;
-      display: flex;
-      justify-content: space-between;
+    input[type="checkbox"] { accent-color: #2d7dd2; cursor: pointer; width: 14px; height: 14px; }
+    input[type="range"]    { width: 100%; accent-color: #2d7dd2; cursor: pointer; }
+    .sl-lbl {
+      display: flex; justify-content: space-between;
+      font-size: 11px; color: #aaa; margin-bottom: 2px;
     }
+    .slice-grp { margin-bottom: 8px; }
 
-    input[type="range"] {
-      width: 100%;
-      accent-color: #2d7dd2;
-      cursor: pointer;
+    /* ±N control */
+    .n-wrap { display: flex; align-items: center; gap: 6px; padding: 4px 14px 8px; }
+    .n-btn {
+      background: #515658; color: white; border: none;
+      width: 28px; height: 28px; border-radius: 4px; cursor: pointer; font-size: 16px;
     }
+    .n-btn:hover { background: #666; }
+    input[type="number"].n-inp {
+      width: 52px; background: #515658; color: white; border: none;
+      padding: 4px 6px; border-radius: 4px; font-size: 13px; text-align: center;
+    }
+    input[type="number"].n-inp:focus { outline: 2px solid #2d7dd2; }
 
     .btn-sm {
       background: #515658; color: #ddd; border: none;
       padding: 5px 10px; border-radius: 4px; cursor: pointer;
-      font-size: 11px; width: 100%; margin-top: 6px;
-      transition: background .15s;
+      font-size: 11px; width: 100%; margin-top: 5px;
     }
     .btn-sm:hover { background: #6a6e70; }
 
-    select {
-      width: 100%;
-      background: #515658;
-      color: white;
-      border: none;
-      padding: 5px 8px;
-      border-radius: 4px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    select:focus { outline: 2px solid #2d7dd2; }
-
     .info-box {
-      background: #2b2b2b;
-      border-radius: 4px;
-      padding: 8px 10px;
-      font-family: 'Courier New', monospace;
-      font-size: 11px;
-      color: #999;
-      line-height: 1.7;
-      word-break: break-all;
+      background: #2b2b2b; border-radius: 4px; padding: 8px 10px;
+      font-family: 'Courier New', monospace; font-size: 11px;
+      color: #999; line-height: 1.7;
     }
 
-    /* ── Status bar ──────────────────────────────────────────── */
+    /* ── Status bar ─────────────────────────────────────────── */
     #statusbar {
-      background: #1a1a1a;
-      padding: 3px 10px;
-      font-size: 11px;
-      color: #777;
-      flex-shrink: 0;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      background: #1a1a1a; padding: 3px 10px; font-size: 11px;
+      color: #777; flex-shrink: 0; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
     }
   </style>
 </head>
 <body>
 
-<!-- ── Toolbar ──────────────────────────────────────────────── -->
+<!-- Toolbar -->
 <div id="toolbar">
   <button class="btn-primary" id="btn-open">📂 Open NIfTI</button>
   <input type="file" id="file-input" accept=".nii,.nii.gz" hidden />
-
   <span class="sep">│</span>
   <span style="font-size:12px;color:#aaa">View:</span>
-
   <button class="btn-view" id="btn-axial">Axial</button>
   <button class="btn-view" id="btn-coronal">Coronal</button>
   <button class="btn-view" id="btn-sagittal">Sagittal</button>
   <button class="btn-view active" id="btn-multi">Multi-planar</button>
-  <button class="btn-view" id="btn-3d">3D / MIP</button>
 </div>
 
-<!-- ── Main ─────────────────────────────────────────────────── -->
+<!-- Main -->
 <div id="main">
 
-  <!-- Canvas -->
-  <div id="canvas-wrap">
-    <canvas id="gl"></canvas>
+  <!-- Canvas area (3 panels) -->
+  <div id="canvas-area">
+    <div class="panel" id="panel-axial">    <canvas id="cv-axial"></canvas>    </div>
+    <div class="panel" id="panel-coronal">  <canvas id="cv-coronal"></canvas>  </div>
+    <div class="panel" id="panel-sagittal"> <canvas id="cv-sagittal"></canvas> </div>
 
     <div id="drop-overlay">📂 &nbsp;파일을 여기에 드롭하세요</div>
-
     <div id="loading">
       <div class="spinner"></div>
       <span id="loading-msg">로딩 중…</span>
     </div>
-
     <div id="welcome">
-      <div class="icon">🧠</div>
-      <div class="title">MRI Multi-View Viewer</div>
-      <div class="hint">NIfTI 파일을 열거나 여기로 드래그하세요 (.nii / .nii.gz)</div>
+      <div class="wicon">🧠</div>
+      <div class="wtitle">MRI Multi-View Viewer</div>
+      <div class="whint">NIfTI 파일을 열거나 여기로 드래그하세요</div>
+      <div class="whint" style="color:#333">(.nii / .nii.gz)</div>
     </div>
   </div>
 
   <!-- Sidebar -->
   <div id="sidebar">
 
-    <div class="section-title">Projection (3D View)</div>
+    <div class="sec">Slices</div>
+    <div class="pad slice-grp" id="grp-axial">
+      <div class="sl-lbl"><span>Axial (Z)</span><span id="lbl-axial">— / —</span></div>
+      <input type="range" id="sl-axial" min="0" max="0" value="0" />
+    </div>
+    <div class="pad slice-grp" id="grp-coronal">
+      <div class="sl-lbl"><span>Coronal (Y)</span><span id="lbl-coronal">— / —</span></div>
+      <input type="range" id="sl-coronal" min="0" max="0" value="0" />
+    </div>
+    <div class="pad slice-grp" id="grp-sagittal">
+      <div class="sl-lbl"><span>Sagittal (X)</span><span id="lbl-sagittal">— / —</span></div>
+      <input type="range" id="sl-sagittal" min="0" max="0" value="0" />
+    </div>
+
+    <div class="sec">Projection Mode</div>
     <div class="row">
       <input type="checkbox" id="chk-mip" />
-      <label for="chk-mip">MIP&ensp;<span style="color:#777;font-size:10px">(Maximum)</span></label>
+      <label for="chk-mip">MIP &nbsp;<span style="color:#666;font-size:10px">(Maximum)</span></label>
     </div>
     <div class="row">
       <input type="checkbox" id="chk-minip" />
-      <label for="chk-minip">mIP&ensp;<span style="color:#777;font-size:10px">(Minimum)</span></label>
+      <label for="chk-minip">mIP &nbsp;<span style="color:#666;font-size:10px">(Minimum)</span></label>
     </div>
 
-    <div class="section-title">Display Range</div>
+    <div class="sec">Adjacent Slices (±N)</div>
+    <div class="n-wrap">
+      <button class="n-btn" id="btn-n-dec">−</button>
+      <input type="number" class="n-inp" id="inp-n" value="2" min="0" max="100" />
+      <button class="n-btn" id="btn-n-inc">+</button>
+      <span style="font-size:11px;color:#888">슬라이스</span>
+    </div>
+
+    <div class="sec">Display Range</div>
     <div class="pad">
-      <div class="slider-label">
-        <span>Lower (vmin)</span>
-        <span id="lbl-vmin">0%</span>
-      </div>
+      <div class="sl-lbl"><span>Lower (vmin)</span><span id="lbl-vmin">0%</span></div>
       <input type="range" id="sl-vmin" min="0" max="100" value="0" step="1" />
-
-      <div class="slider-label" style="margin-top:8px">
-        <span>Upper (vmax)</span>
-        <span id="lbl-vmax">100%</span>
-      </div>
+      <div class="sl-lbl" style="margin-top:8px"><span>Upper (vmax)</span><span id="lbl-vmax">100%</span></div>
       <input type="range" id="sl-vmax" min="0" max="100" value="100" step="1" />
-
-      <button class="btn-sm" id="btn-reset-range">↺ Reset Range</button>
+      <button class="btn-sm" id="btn-reset">↺  Reset Range</button>
     </div>
 
-    <div class="section-title">Colormap</div>
-    <div class="pad">
-      <select id="sel-colormap">
-        <option value="gray"    selected>Gray</option>
-        <option value="hot">Hot</option>
-        <option value="cool">Cool</option>
-        <option value="inferno">Inferno</option>
-        <option value="viridis">Viridis</option>
-        <option value="plasma">Plasma</option>
-        <option value="green">Green</option>
-        <option value="red">Red</option>
-      </select>
-    </div>
-
-    <div class="section-title">Options</div>
-    <div class="row">
-      <input type="checkbox" id="chk-crosshair" checked />
-      <label for="chk-crosshair">Show crosshair</label>
-    </div>
-    <div class="row">
-      <input type="checkbox" id="chk-colorbar" />
-      <label for="chk-colorbar">Show colorbar</label>
-    </div>
-
-    <div class="section-title">File Info</div>
-    <div class="pad">
+    <div class="sec">File Info</div>
+    <div class="pad" style="padding-bottom:16px">
       <div class="info-box" id="file-info">—</div>
     </div>
 
   </div><!-- /sidebar -->
 </div><!-- /main -->
 
-<!-- Status bar -->
 <div id="statusbar">Ready — NIfTI 파일을 열어 시작하세요.</div>
 
-<!-- ── Script ────────────────────────────────────────────────── -->
 <script>
 'use strict';
 
-// ── NiiVue 초기화 ────────────────────────────────────────────
-const nv = new niivue.Niivue({
-  show3Dcrosshair:       true,
-  backColor:             [0, 0, 0, 1],
-  crosshairColor:        [0.2, 0.9, 0.2, 0.85],
-  crosshairGap:          0,
-  dragAndDropEnabled:    false,      // 직접 구현
-  isNearestInterpolation: false,
-  multiplanarShowRender: 0,          // 0 = NEVER, 1 = AUTO, 2 = ALWAYS
-});
-
-(async () => {
-  await nv.attachToCanvas(document.getElementById('gl'));
-  nv.setSliceType(nv.sliceTypeMultiplanar);
-})();
-
-// ── 현재 볼륨 범위 저장 (window/level 계산용) ───────────────
-let _volRawMin  = 0;
-let _volRawSpan = 1;
-
-// ── 뷰 모드 버튼 ─────────────────────────────────────────────
-const VIEW_MAP = {
-  'btn-axial':    () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeAxial);       },
-  'btn-coronal':  () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeCoronal);     },
-  'btn-sagittal': () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeSagittal);    },
-  'btn-multi':    () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeMultiplanar); },
-  'btn-3d':       () => { nv.opts.multiplanarShowRender = 2; nv.setSliceType(nv.sliceTypeRender);      },
+// ── State ─────────────────────────────────────────────────────
+const state = {
+  viewMode: 'multi',   // 'axial' | 'coronal' | 'sagittal' | 'multi'
+  projMode: 'none',    // 'none' | 'mip' | 'minip'
+  nAdj:     2,         // ±N adjacent slices
+  slices:   [0, 0, 0], // [z_axial, y_coronal, x_sagittal]
+  vmin:     0.0,       // normalized (0–1)
+  vmax:     1.0,
 };
 
-Object.entries(VIEW_MAP).forEach(([id, fn]) => {
-  document.getElementById(id).addEventListener('click', () => {
-    document.querySelectorAll('.btn-view').forEach(b => b.classList.remove('active'));
-    document.getElementById(id).classList.add('active');
-    fn();
-  });
-});
+// Loaded volume
+const vol = {
+  data: null,          // Float32Array, normalized 0–1
+  nx: 0, ny: 0, nz: 0,
+  dx: 1, dy: 1, dz: 1,
+  rawMin: 0, rawMax: 1,
+  loaded: false,
+};
 
-// ── 파일 열기 ────────────────────────────────────────────────
-document.getElementById('btn-open').addEventListener('click', () => {
-  document.getElementById('file-input').click();
-});
+const VIEWS = ['axial', 'coronal', 'sagittal'];
+
+// ── NIfTI file loading ────────────────────────────────────────
+document.getElementById('btn-open').addEventListener('click', () =>
+  document.getElementById('file-input').click());
 
 document.getElementById('file-input').addEventListener('change', e => {
   const f = e.target.files[0];
   if (f) loadFile(f);
-  e.target.value = '';  // 같은 파일 재선택 허용
+  e.target.value = '';
 });
 
 async function loadFile(file) {
   setLoading(true, `로딩 중: ${file.name}`);
   try {
-    const url = URL.createObjectURL(file);
-    await nv.loadVolumes([{ url, name: file.name }]);
-    URL.revokeObjectURL(url);
+    let ab = await file.arrayBuffer();
+    if (nifti.isCompressed(ab)) ab = nifti.decompress(ab);
+    if (!nifti.isNIFTI(ab)) throw new Error('유효한 NIfTI 파일이 아닙니다.');
 
-    // 볼륨 범위 저장
-    const vol = nv.volumes[0];
-    _volRawMin  = vol.cal_min ?? 0;
-    _volRawSpan = (vol.cal_max ?? 1) - _volRawMin || 1;
+    const hdr    = nifti.readHeader(ab);
+    const imgAB  = nifti.readImage(hdr, ab);
 
-    // 슬라이더 리셋
-    setSliderValues(0, 100);
-    updateSliderLabels();
+    const dims    = hdr.dims;    // [ndim, nx, ny, nz, …]
+    const pixDims = hdr.pixDims; // [?,    dx, dy, dz, …]
+    const nx = dims[1], ny = dims[2], nz = dims[3];
+    const dx = Math.abs(pixDims[1]) || 1;
+    const dy = Math.abs(pixDims[2]) || 1;
+    const dz = Math.abs(pixDims[3]) || 1;
 
-    // 컬러맵 적용
-    const cm = document.getElementById('sel-colormap').value;
-    nv.setColormap(vol.id, cm);
+    // Typed array (use only first volume if 4D)
+    let raw = makeTypedArray(hdr.datatypeCode, imgAB).subarray(0, nx * ny * nz);
 
-    updateFileInfo(file, vol);
-    setStatus(`로드 완료: ${file.name}`);
+    // Apply scl_slope / scl_inter
+    if (hdr.scl_slope !== 0) {
+      const s = hdr.scl_slope, t = hdr.scl_inter;
+      const tmp = new Float32Array(raw.length);
+      for (let i = 0; i < raw.length; i++) tmp[i] = raw[i] * s + t;
+      raw = tmp;
+    }
 
+    // Normalize to 0–1
+    let rMin = Infinity, rMax = -Infinity;
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] < rMin) rMin = raw[i];
+      if (raw[i] > rMax) rMax = raw[i];
+    }
+    const span = (rMax - rMin) || 1;
+    const data  = new Float32Array(raw.length);
+    for (let i = 0; i < raw.length; i++) data[i] = (raw[i] - rMin) / span;
+
+    Object.assign(vol, { data, nx, ny, nz, dx, dy, dz, rawMin: rMin, rawMax: rMax, loaded: true });
+
+    // Init state
+    state.slices = [Math.floor(nz / 2), Math.floor(ny / 2), Math.floor(nx / 2)];
+    state.vmin = 0; state.vmax = 1;
+
+    initSliders();
+    document.getElementById('sl-vmin').value = 0;
+    document.getElementById('sl-vmax').value = 100;
+    document.getElementById('lbl-vmin').textContent = '0%';
+    document.getElementById('lbl-vmax').textContent = '100%';
+    updateFileInfo(file, hdr, rMin, rMax);
     document.getElementById('welcome').style.display = 'none';
+
+    scheduleRender();
+    setStatus(`로드 완료: ${file.name}   |   ${nx}×${ny}×${nz}   |   Voxel: ${dx.toFixed(2)}×${dy.toFixed(2)}×${dz.toFixed(2)} mm`);
   } catch (err) {
     console.error(err);
-    setStatus(`로드 실패: ${err.message}`);
     alert(`로드 오류:\n${err.message}`);
+    setStatus('로드 실패');
   } finally {
     setLoading(false);
   }
 }
 
-// ── Drag & Drop ──────────────────────────────────────────────
-const wrap    = document.getElementById('canvas-wrap');
-const overlay = document.getElementById('drop-overlay');
-let dragCounter = 0;
+function makeTypedArray(code, buf) {
+  const T = nifti.NIFTI1;
+  switch (code) {
+    case T.TYPE_UINT8:   return new Uint8Array(buf);
+    case T.TYPE_INT16:   return new Int16Array(buf);
+    case T.TYPE_INT32:   return new Int32Array(buf);
+    case T.TYPE_FLOAT32: return new Float32Array(buf);
+    case T.TYPE_FLOAT64: return new Float64Array(buf);
+    case T.TYPE_INT8:    return new Int8Array(buf);
+    case T.TYPE_UINT16:  return new Uint16Array(buf);
+    case T.TYPE_UINT32:  return new Uint32Array(buf);
+    default:             return new Float32Array(buf);
+  }
+}
 
-wrap.addEventListener('dragenter', e => {
-  e.preventDefault();
-  dragCounter++;
-  overlay.classList.add('show');
-});
-wrap.addEventListener('dragleave', () => {
-  dragCounter--;
-  if (dragCounter <= 0) { dragCounter = 0; overlay.classList.remove('show'); }
-});
-wrap.addEventListener('dragover', e => e.preventDefault());
-wrap.addEventListener('drop', e => {
-  e.preventDefault();
-  dragCounter = 0;
-  overlay.classList.remove('show');
+// ── Drag & Drop ───────────────────────────────────────────────
+const canvasArea = document.getElementById('canvas-area');
+const dropOverlay = document.getElementById('drop-overlay');
+let dragCnt = 0;
+
+canvasArea.addEventListener('dragenter', e => { e.preventDefault(); if (++dragCnt === 1) dropOverlay.classList.add('show'); });
+canvasArea.addEventListener('dragleave', ()  => { if (--dragCnt <= 0) { dragCnt = 0; dropOverlay.classList.remove('show'); } });
+canvasArea.addEventListener('dragover',  e  => e.preventDefault());
+canvasArea.addEventListener('drop', e => {
+  e.preventDefault(); dragCnt = 0; dropOverlay.classList.remove('show');
   const f = e.dataTransfer.files[0];
   if (f) loadFile(f);
 });
 
-// ── MIP / mIP 체크박스 ───────────────────────────────────────
-document.getElementById('chk-mip').addEventListener('change', e => {
-  if (e.target.checked) {
-    document.getElementById('chk-minip').checked = false;
-    // 3D 렌더 뷰로 전환 (NiiVue의 기본 3D는 MIP)
-    activateViewBtn('btn-3d');
-    nv.opts.multiplanarShowRender = 2;
-    nv.setSliceType(nv.sliceTypeRender);
-    nv.opts.isDepthPickMesh = true;
-  } else {
-    nv.drawScene();
-  }
-});
+// ── View mode ─────────────────────────────────────────────────
+const VIEW_BTNS = { 'btn-axial': 'axial', 'btn-coronal': 'coronal', 'btn-sagittal': 'sagittal', 'btn-multi': 'multi' };
+Object.entries(VIEW_BTNS).forEach(([id, mode]) =>
+  document.getElementById(id).addEventListener('click', () => setViewMode(mode)));
 
-document.getElementById('chk-minip').addEventListener('change', e => {
-  if (e.target.checked) {
-    document.getElementById('chk-mip').checked = false;
-    activateViewBtn('btn-3d');
-    nv.opts.multiplanarShowRender = 2;
-    nv.setSliceType(nv.sliceTypeRender);
-  } else {
-    nv.drawScene();
-  }
-});
+function setViewMode(mode) {
+  state.viewMode = mode;
 
-function activateViewBtn(id) {
+  // Toolbar buttons
   document.querySelectorAll('.btn-view').forEach(b => b.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
+  const btnId = Object.keys(VIEW_BTNS).find(k => VIEW_BTNS[k] === mode);
+  if (btnId) document.getElementById(btnId).classList.add('active');
+
+  // Show/hide panels and slice sliders
+  VIEWS.forEach(v => {
+    const show = mode === 'multi' || mode === v;
+    document.getElementById(`panel-${v}`).style.display = show ? 'block' : 'none';
+    document.getElementById(`grp-${v}`).style.display   = show ? 'block' : 'none';
+  });
+
+  scheduleRender();
 }
 
-// ── Display Range 슬라이더 ───────────────────────────────────
-const slVmin = document.getElementById('sl-vmin');
-const slVmax = document.getElementById('sl-vmax');
-const lblVmin = document.getElementById('lbl-vmin');
-const lblVmax = document.getElementById('lbl-vmax');
-
-function setSliderValues(minPct, maxPct) {
-  slVmin.value = minPct;
-  slVmax.value = maxPct;
+// ── Slice sliders ─────────────────────────────────────────────
+function initSliders() {
+  const maxVals = [vol.nz - 1, vol.ny - 1, vol.nx - 1];
+  VIEWS.forEach((v, i) => {
+    const sl = document.getElementById(`sl-${v}`);
+    sl.max   = maxVals[i];
+    sl.value = state.slices[i];
+    updateSliceLbl(v, i);
+  });
 }
 
-function updateSliderLabels() {
-  lblVmin.textContent = `${slVmin.value}%`;
-  lblVmax.textContent = `${slVmax.value}%`;
+function updateSliceLbl(v, i) {
+  const maxVals = [vol.nz - 1, vol.ny - 1, vol.nx - 1];
+  document.getElementById(`lbl-${v}`).textContent = `${state.slices[i]}  /  ${maxVals[i]}`;
 }
 
-function applyRange() {
-  if (!nv.volumes?.length) return;
-  const vol = nv.volumes[0];
-  const minPct = parseFloat(slVmin.value) / 100;
-  const maxPct = parseFloat(slVmax.value) / 100;
-  vol.cal_min = _volRawMin + minPct * _volRawSpan;
-  vol.cal_max = _volRawMin + maxPct * _volRawSpan;
-  nv.updateGLVolume();
-  updateSliderLabels();
+VIEWS.forEach((v, i) => {
+  document.getElementById(`sl-${v}`).addEventListener('input', e => {
+    state.slices[i] = +e.target.value;
+    updateSliceLbl(v, i);
+    scheduleRender();
+  });
+
+  // Wheel on panel → scroll slice
+  document.getElementById(`panel-${v}`).addEventListener('wheel', e => {
+    e.preventDefault();
+    if (!vol.loaded) return;
+    const maxVals = [vol.nz - 1, vol.ny - 1, vol.nx - 1];
+    state.slices[i] = Math.max(0, Math.min(maxVals[i], state.slices[i] + (e.deltaY > 0 ? 1 : -1)));
+    document.getElementById(`sl-${v}`).value = state.slices[i];
+    updateSliceLbl(v, i);
+    scheduleRender();
+  }, { passive: false });
+});
+
+// ── Projection mode ───────────────────────────────────────────
+document.getElementById('chk-mip').addEventListener('change', e => {
+  if (e.target.checked) { document.getElementById('chk-minip').checked = false; state.projMode = 'mip'; }
+  else state.projMode = 'none';
+  scheduleRender();
+});
+document.getElementById('chk-minip').addEventListener('change', e => {
+  if (e.target.checked) { document.getElementById('chk-mip').checked = false; state.projMode = 'minip'; }
+  else state.projMode = 'none';
+  scheduleRender();
+});
+
+// ── Adjacent slices ±N ────────────────────────────────────────
+function setN(v) {
+  state.nAdj = Math.max(0, Math.min(100, v));
+  document.getElementById('inp-n').value = state.nAdj;
+  scheduleRender();
+}
+document.getElementById('inp-n').addEventListener('input', e => setN(parseInt(e.target.value) || 0));
+document.getElementById('btn-n-dec').addEventListener('click', () => setN(state.nAdj - 1));
+document.getElementById('btn-n-inc').addEventListener('click', () => setN(state.nAdj + 1));
+
+// ── Display range ─────────────────────────────────────────────
+document.getElementById('sl-vmin').addEventListener('input', e => {
+  let v = +e.target.value, mx = +document.getElementById('sl-vmax').value;
+  if (v >= mx) { v = mx - 1; e.target.value = v; }
+  state.vmin = v / 100;
+  document.getElementById('lbl-vmin').textContent = `${v}%`;
+  scheduleRender();
+});
+document.getElementById('sl-vmax').addEventListener('input', e => {
+  let v = +e.target.value, mn = +document.getElementById('sl-vmin').value;
+  if (v <= mn) { v = mn + 1; e.target.value = v; }
+  state.vmax = v / 100;
+  document.getElementById('lbl-vmax').textContent = `${v}%`;
+  scheduleRender();
+});
+document.getElementById('btn-reset').addEventListener('click', () => {
+  state.vmin = 0; state.vmax = 1;
+  document.getElementById('sl-vmin').value = 0;
+  document.getElementById('sl-vmax').value = 100;
+  document.getElementById('lbl-vmin').textContent = '0%';
+  document.getElementById('lbl-vmax').textContent = '100%';
+  scheduleRender();
+});
+
+// ── Pixel computation (Python 코드와 동일한 슬랩 로직) ─────────
+//  NIfTI 저장 순서: data[x + y*nx + z*nx*ny]   (x가 가장 빠르게 변함)
+//  표시 방향:
+//    Axial   – cols=X,  rows=Y  (Y 축 뒤집기: row 0 = y_max)
+//    Coronal – cols=X,  rows=Z  (Z 축 뒤집기: row 0 = z_max)
+//    Sagittal– cols=Y,  rows=Z  (Z 축 뒤집기: row 0 = z_max)
+function computePixels(viewType) {
+  const { data, nx, ny, nz, dx, dy, dz } = vol;
+  const { slices, projMode, nAdj, vmin, vmax } = state;
+  const nxny  = nx * ny;
+  const span  = (vmax - vmin) || 1e-6;
+  const isMIP = projMode === 'mip';
+  const isProj = projMode !== 'none';
+
+  let imgW, imgH, worldW, worldH;
+  let s0, s1; // slab start/end in the projection axis
+
+  if (viewType === 'axial') {
+    imgW = nx; imgH = ny; worldW = nx * dx; worldH = ny * dy;
+    s0 = Math.max(0, slices[0] - nAdj); s1 = Math.min(nz - 1, slices[0] + nAdj);
+  } else if (viewType === 'coronal') {
+    imgW = nx; imgH = nz; worldW = nx * dx; worldH = nz * dz;
+    s0 = Math.max(0, slices[1] - nAdj); s1 = Math.min(ny - 1, slices[1] + nAdj);
+  } else {
+    imgW = ny; imgH = nz; worldW = ny * dy; worldH = nz * dz;
+    s0 = Math.max(0, slices[2] - nAdj); s1 = Math.min(nx - 1, slices[2] + nAdj);
+  }
+
+  const pixels = new Uint8ClampedArray(imgW * imgH * 4);
+
+  for (let row = 0; row < imgH; row++) {
+    const rowBase = row * imgW;
+
+    for (let col = 0; col < imgW; col++) {
+      let value;
+
+      if (viewType === 'axial') {
+        const y    = imgH - 1 - row;   // flip Y
+        const base = col + y * nx;     // x + y*nx
+
+        if (!isProj) {
+          value = data[base + slices[0] * nxny];
+        } else {
+          value = isMIP ? -1 : 2;
+          for (let zi = s0; zi <= s1; zi++) {
+            const v = data[base + zi * nxny];
+            if (isMIP ? v > value : v < value) value = v;
+          }
+        }
+
+      } else if (viewType === 'coronal') {
+        const z    = imgH - 1 - row;   // flip Z
+        const zOff = z * nxny;         // z*nx*ny
+
+        if (!isProj) {
+          value = data[col + slices[1] * nx + zOff];
+        } else {
+          value = isMIP ? -1 : 2;
+          for (let yi = s0; yi <= s1; yi++) {
+            const v = data[col + yi * nx + zOff];
+            if (isMIP ? v > value : v < value) value = v;
+          }
+        }
+
+      } else { // sagittal
+        const z    = imgH - 1 - row;   // flip Z
+        const zOff = z * nxny;
+        const yOff = col * nx;          // y*nx  (col = y index)
+
+        if (!isProj) {
+          value = data[slices[2] + yOff + zOff];
+        } else {
+          value = isMIP ? -1 : 2;
+          for (let xi = s0; xi <= s1; xi++) {
+            const v = data[xi + yOff + zOff];
+            if (isMIP ? v > value : v < value) value = v;
+          }
+        }
+      }
+
+      const byte = Math.max(0, Math.min(255, ((value - vmin) / span * 255) + .5)) | 0;
+      const pi = (rowBase + col) * 4;
+      pixels[pi] = pixels[pi + 1] = pixels[pi + 2] = byte;
+      pixels[pi + 3] = 255;
+    }
+  }
+
+  return { pixels, imgW, imgH, worldW, worldH };
 }
 
-slVmin.addEventListener('input', () => {
-  if (+slVmin.value >= +slVmax.value) slVmin.value = +slVmax.value - 1;
-  applyRange();
-});
-slVmax.addEventListener('input', () => {
-  if (+slVmax.value <= +slVmin.value) slVmax.value = +slVmin.value + 1;
-  applyRange();
-});
+// ── Rendering ─────────────────────────────────────────────────
+function renderView(viewType) {
+  const panel  = document.getElementById(`panel-${viewType}`);
+  const canvas = document.getElementById(`cv-${viewType}`);
 
-document.getElementById('btn-reset-range').addEventListener('click', () => {
-  setSliderValues(0, 100);
-  applyRange();
-});
+  const cw = panel.clientWidth;
+  const ch = panel.clientHeight;
+  if (!cw || !ch) return;
 
-// ── Colormap ─────────────────────────────────────────────────
-document.getElementById('sel-colormap').addEventListener('change', e => {
-  if (!nv.volumes?.length) return;
-  nv.setColormap(nv.volumes[0].id, e.target.value);
-});
+  canvas.width  = cw;
+  canvas.height = ch;
 
-// ── Options ──────────────────────────────────────────────────
-document.getElementById('chk-crosshair').addEventListener('change', e => {
-  nv.opts.crosshairWidth = e.target.checked ? 1 : 0;
-  nv.drawScene();
-});
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, cw, ch);
+  if (!vol.loaded) return;
 
-document.getElementById('chk-colorbar').addEventListener('change', e => {
-  nv.opts.isColorbar = e.target.checked;
-  nv.drawScene();
-});
+  const { pixels, imgW, imgH, worldW, worldH } = computePixels(viewType);
 
-// ── File Info ─────────────────────────────────────────────────
-function updateFileInfo(file, vol) {
-  const hdr  = vol?.hdr;
-  const dims = hdr?.dims   ?? [];
-  const pix  = hdr?.pixDims ?? [];
-  const nx   = dims[1] ?? '?';
-  const ny   = dims[2] ?? '?';
-  const nz   = dims[3] ?? '?';
-  const dx   = pix[1]?.toFixed(2) ?? '?';
-  const dy   = pix[2]?.toFixed(2) ?? '?';
-  const dz   = pix[3]?.toFixed(2) ?? '?';
-  const cmin = vol?.cal_min?.toFixed(1) ?? '?';
-  const cmax = vol?.cal_max?.toFixed(1) ?? '?';
+  // Letterbox: 실제 종횡비 유지
+  const wa = worldW / worldH, ca = cw / ch;
+  let dstW, dstH;
+  if (wa >= ca) { dstW = cw;      dstH = cw / wa; }
+  else          { dstH = ch;      dstW = ch * wa; }
+  const dstX = (cw - dstW) / 2;
+  const dstY = (ch - dstH) / 2;
 
+  const imgData = new ImageData(pixels, imgW, imgH);
+  const tmp = new OffscreenCanvas(imgW, imgH);
+  tmp.getContext('2d').putImageData(imgData, 0, 0);
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(tmp, dstX, dstY, dstW, dstH);
+
+  // 슬라이스 정보 오버레이
+  const title = getTitle(viewType);
+  ctx.font = 'bold 11px Helvetica';
+  const tw = ctx.measureText(title).width;
+  ctx.fillStyle = 'rgba(0,0,0,.55)';
+  ctx.fillRect(5, 5, tw + 10, 19);
+  ctx.fillStyle = '#bbb';
+  ctx.fillText(title, 10, 18);
+}
+
+function getTitle(viewType) {
+  const [z, y, x] = state.slices;
+  const { nx, ny, nz } = vol;
+  const { projMode, nAdj } = state;
+  const tag = projMode === 'mip' ? 'MIP' : projMode === 'minip' ? 'mIP' : null;
+
+  if (viewType === 'axial') {
+    return tag
+      ? `${tag}  Axial  ${Math.max(0,z-nAdj)}–${Math.min(nz-1,z+nAdj)} (±${nAdj})`
+      : `Axial  z=${z}`;
+  } else if (viewType === 'coronal') {
+    return tag
+      ? `${tag}  Coronal  ${Math.max(0,y-nAdj)}–${Math.min(ny-1,y+nAdj)} (±${nAdj})`
+      : `Coronal  y=${y}`;
+  } else {
+    return tag
+      ? `${tag}  Sagittal  ${Math.max(0,x-nAdj)}–${Math.min(nx-1,x+nAdj)} (±${nAdj})`
+      : `Sagittal  x=${x}`;
+  }
+}
+
+function renderAll() {
+  (state.viewMode === 'multi' ? VIEWS : [state.viewMode]).forEach(renderView);
+}
+
+let _pending = false;
+function scheduleRender() {
+  if (!_pending) {
+    _pending = true;
+    requestAnimationFrame(() => { _pending = false; renderAll(); });
+  }
+}
+
+// 창 크기 변경 → 재렌더
+new ResizeObserver(scheduleRender).observe(document.getElementById('canvas-area'));
+
+// ── Helpers ───────────────────────────────────────────────────
+function updateFileInfo(file, hdr, rMin, rMax) {
+  const d = hdr.dims, p = hdr.pixDims;
   document.getElementById('file-info').textContent =
     `Name  : ${file.name}\n` +
-    `Shape : ${nx} × ${ny} × ${nz}\n` +
-    `Voxel : ${dx} × ${dy} × ${dz} mm\n` +
-    `Range : ${cmin} – ${cmax}`;
+    `Shape : ${d[1]}×${d[2]}×${d[3]}\n` +
+    `Voxel : ${Math.abs(p[1]).toFixed(2)}×${Math.abs(p[2]).toFixed(2)}×${Math.abs(p[3]).toFixed(2)} mm\n` +
+    `min   : ${rMin.toFixed(1)}\n` +
+    `max   : ${rMax.toFixed(1)}`;
 }
 
-// ── Helpers ──────────────────────────────────────────────────
-function setLoading(show, msg = '') {
-  const el = document.getElementById('loading');
-  document.getElementById('loading-msg').textContent = msg;
-  el.classList.toggle('show', show);
+function setLoading(show, msg) {
+  document.getElementById('loading').classList.toggle('show', show);
+  if (msg) document.getElementById('loading-msg').textContent = msg;
 }
+function setStatus(msg) { document.getElementById('statusbar').textContent = msg; }
 
-function setStatus(msg) {
-  document.getElementById('statusbar').textContent = msg;
-}
+// ── 초기화 ────────────────────────────────────────────────────
+setViewMode('multi');   // 모든 패널 + 슬라이더 표시
 </script>
 </body>
 </html>
