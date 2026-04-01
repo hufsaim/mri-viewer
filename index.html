@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MRI Multi-View Viewer</title>
-  <script src="https://cdn.jsdelivr.net/npm/nifti-reader-js/release/nifti-reader.min.js"></script>
+  <!-- pako: gzip 압축 해제 (nifti-reader-js 대체) -->
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -264,47 +265,83 @@ document.getElementById('file-input').addEventListener('change', e => {
   e.target.value = '';
 });
 
+// ── NIfTI-1 파서 (외부 라이브러리 없이 직접 구현) ─────────────
+// NIfTI-1 헤더 오프셋 (little-endian 기준):
+//   0  : sizeof_hdr (int32)  → 348이면 NIfTI-1
+//   40 : dim[0..7]   (int16 × 8)   dim[1]=nx, [2]=ny, [3]=nz
+//   70 : datatype    (int16)
+//   76 : pixdim[0..7](float32 × 8) [1]=dx, [2]=dy, [3]=dz
+//  108 : vox_offset  (float32)
+//  112 : scl_slope   (float32)
+//  116 : scl_inter   (float32)
+function parseNIfTI(ab) {
+  const v = new DataView(ab);
+
+  // 엔디언 감지: sizeof_hdr == 348 이면 little-endian
+  const le = v.getInt32(0, true) === 348;
+  if (!le && v.getInt32(0, false) !== 348)
+    throw new Error('유효한 NIfTI-1 파일이 아닙니다 (sizeof_hdr ≠ 348).');
+
+  const nx = v.getInt16(42, le);
+  const ny = v.getInt16(44, le);
+  const nz = v.getInt16(46, le);
+  const datatype  = v.getInt16(70, le);
+  const dx        = Math.abs(v.getFloat32(80, le)) || 1;
+  const dy        = Math.abs(v.getFloat32(84, le)) || 1;
+  const dz        = Math.abs(v.getFloat32(88, le)) || 1;
+  const voxOffset = Math.round(v.getFloat32(108, le)) || 352;
+  const sclSlope  = v.getFloat32(112, le);
+  const sclInter  = v.getFloat32(116, le);
+
+  // 이미지 데이터 추출
+  const dataStart = Math.max(voxOffset, 352);
+  const dataBuf   = ab.slice(dataStart);
+
+  // datatype 코드 → TypedArray
+  const DTYPES = { 2: Uint8Array, 4: Int16Array, 8: Int32Array,
+                  16: Float32Array, 64: Float64Array,
+                 256: Int8Array, 512: Uint16Array, 768: Uint32Array };
+  const Ctor = DTYPES[datatype];
+  if (!Ctor) throw new Error(`지원하지 않는 NIfTI datatype: ${datatype}`);
+
+  let raw = new Ctor(dataBuf).subarray(0, nx * ny * nz); // 4D→첫 볼륨만
+
+  // scl_slope/inter 적용 (slope ≠ 0 이고 slope ≠ 1 일 때)
+  if (sclSlope !== 0 && sclSlope !== 1) {
+    const tmp = new Float32Array(raw.length);
+    for (let i = 0; i < raw.length; i++) tmp[i] = raw[i] * sclSlope + sclInter;
+    raw = tmp;
+  }
+
+  return { raw, nx, ny, nz, dx, dy, dz };
+}
+
 async function loadFile(file) {
   setLoading(true, `로딩 중: ${file.name}`);
   try {
     let ab = await file.arrayBuffer();
-    if (nifti.isCompressed(ab)) ab = nifti.decompress(ab);
-    if (!nifti.isNIFTI(ab)) throw new Error('유효한 NIfTI 파일이 아닙니다.');
 
-    const hdr    = nifti.readHeader(ab);
-    const imgAB  = nifti.readImage(hdr, ab);
-
-    const dims    = hdr.dims;    // [ndim, nx, ny, nz, …]
-    const pixDims = hdr.pixDims; // [?,    dx, dy, dz, …]
-    const nx = dims[1], ny = dims[2], nz = dims[3];
-    const dx = Math.abs(pixDims[1]) || 1;
-    const dy = Math.abs(pixDims[2]) || 1;
-    const dz = Math.abs(pixDims[3]) || 1;
-
-    // Typed array (use only first volume if 4D)
-    let raw = makeTypedArray(hdr.datatypeCode, imgAB).subarray(0, nx * ny * nz);
-
-    // Apply scl_slope / scl_inter
-    if (hdr.scl_slope !== 0) {
-      const s = hdr.scl_slope, t = hdr.scl_inter;
-      const tmp = new Float32Array(raw.length);
-      for (let i = 0; i < raw.length; i++) tmp[i] = raw[i] * s + t;
-      raw = tmp;
+    // .nii.gz: gzip 헤더(0x1f 0x8b) 감지 후 pako로 압축 해제
+    const magic = new Uint8Array(ab, 0, 2);
+    if (magic[0] === 0x1f && magic[1] === 0x8b) {
+      ab = pako.inflate(new Uint8Array(ab)).buffer;
     }
 
-    // Normalize to 0–1
+    const { raw, nx, ny, nz, dx, dy, dz } = parseNIfTI(ab);
+
+    // 0–1 정규화
     let rMin = Infinity, rMax = -Infinity;
     for (let i = 0; i < raw.length; i++) {
       if (raw[i] < rMin) rMin = raw[i];
       if (raw[i] > rMax) rMax = raw[i];
     }
     const span = (rMax - rMin) || 1;
-    const data  = new Float32Array(raw.length);
+    const data = new Float32Array(raw.length);
     for (let i = 0; i < raw.length; i++) data[i] = (raw[i] - rMin) / span;
 
     Object.assign(vol, { data, nx, ny, nz, dx, dy, dz, rawMin: rMin, rawMax: rMax, loaded: true });
 
-    // Init state
+    // UI 초기화
     state.slices = [Math.floor(nz / 2), Math.floor(ny / 2), Math.floor(nx / 2)];
     state.vmin = 0; state.vmax = 1;
 
@@ -313,7 +350,7 @@ async function loadFile(file) {
     document.getElementById('sl-vmax').value = 100;
     document.getElementById('lbl-vmin').textContent = '0%';
     document.getElementById('lbl-vmax').textContent = '100%';
-    updateFileInfo(file, hdr, rMin, rMax);
+    updateFileInfo(file, nx, ny, nz, dx, dy, dz, rMin, rMax);
     document.getElementById('welcome').style.display = 'none';
 
     scheduleRender();
@@ -324,21 +361,6 @@ async function loadFile(file) {
     setStatus('로드 실패');
   } finally {
     setLoading(false);
-  }
-}
-
-function makeTypedArray(code, buf) {
-  const T = nifti.NIFTI1;
-  switch (code) {
-    case T.TYPE_UINT8:   return new Uint8Array(buf);
-    case T.TYPE_INT16:   return new Int16Array(buf);
-    case T.TYPE_INT32:   return new Int32Array(buf);
-    case T.TYPE_FLOAT32: return new Float32Array(buf);
-    case T.TYPE_FLOAT64: return new Float64Array(buf);
-    case T.TYPE_INT8:    return new Int8Array(buf);
-    case T.TYPE_UINT16:  return new Uint16Array(buf);
-    case T.TYPE_UINT32:  return new Uint32Array(buf);
-    default:             return new Float32Array(buf);
   }
 }
 
@@ -632,12 +654,11 @@ function scheduleRender() {
 new ResizeObserver(scheduleRender).observe(document.getElementById('canvas-area'));
 
 // ── Helpers ───────────────────────────────────────────────────
-function updateFileInfo(file, hdr, rMin, rMax) {
-  const d = hdr.dims, p = hdr.pixDims;
+function updateFileInfo(file, nx, ny, nz, dx, dy, dz, rMin, rMax) {
   document.getElementById('file-info').textContent =
     `Name  : ${file.name}\n` +
-    `Shape : ${d[1]}×${d[2]}×${d[3]}\n` +
-    `Voxel : ${Math.abs(p[1]).toFixed(2)}×${Math.abs(p[2]).toFixed(2)}×${Math.abs(p[3]).toFixed(2)} mm\n` +
+    `Shape : ${nx}×${ny}×${nz}\n` +
+    `Voxel : ${dx.toFixed(2)}×${dy.toFixed(2)}×${dz.toFixed(2)} mm\n` +
     `min   : ${rMin.toFixed(1)}\n` +
     `max   : ${rMax.toFixed(1)}`;
 }
