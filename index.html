@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MRI Multi-View Viewer</title>
+
+  <!-- NiiVue: WebGL NIfTI viewer (runs entirely in browser) -->
+  <script src="https://cdn.jsdelivr.net/npm/@niivue/niivue/dist/niivue.umd.min.js"></script>
+
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #2b2b2b;
+      color: #ccc;
+      font-family: Helvetica, Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* ── Toolbar ─────────────────────────────────────────────── */
+    #toolbar {
+      background: #3c3f41;
+      padding: 5px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid #555;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .btn-primary {
+      background: #2d7dd2; color: white; border: none;
+      padding: 6px 14px; border-radius: 4px; cursor: pointer;
+      font-size: 13px; font-weight: bold; transition: background .15s;
+    }
+    .btn-primary:hover { background: #1a5fa8; }
+
+    .sep { color: #555; user-select: none; padding: 0 2px; }
+
+    .btn-view {
+      background: #515658; color: #ddd; border: none;
+      padding: 5px 12px; border-radius: 4px; cursor: pointer;
+      font-size: 12px; transition: background .15s;
+    }
+    .btn-view:hover:not(.active) { background: #666; }
+    .btn-view.active { background: #2d7dd2; color: white; }
+
+    /* ── Main layout ─────────────────────────────────────────── */
+    #main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── Canvas area ─────────────────────────────────────────── */
+    #canvas-wrap {
+      flex: 1;
+      background: black;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #gl {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Drop overlay */
+    #drop-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(45, 125, 210, 0.25);
+      border: 3px dashed #2d7dd2;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      color: #5aabf5;
+      pointer-events: none;
+      z-index: 20;
+    }
+    #drop-overlay.show { display: flex; }
+
+    /* Loading spinner */
+    #loading {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(0,0,0,.55);
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 16px;
+      z-index: 30;
+      color: #aaa;
+      font-size: 14px;
+    }
+    #loading.show { display: flex; }
+
+    .spinner {
+      width: 40px; height: 40px;
+      border: 4px solid #444;
+      border-top-color: #2d7dd2;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Welcome text */
+    #welcome {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: #555;
+      pointer-events: none;
+      z-index: 5;
+    }
+    #welcome .icon { font-size: 56px; }
+    #welcome .title { font-size: 18px; font-weight: bold; }
+    #welcome .hint  { font-size: 13px; }
+
+    /* ── Sidebar ─────────────────────────────────────────────── */
+    #sidebar {
+      width: 248px;
+      background: #3c3f41;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      flex-shrink: 0;
+      padding: 0 0 16px 0;
+    }
+
+    .section-title {
+      font-size: 10px;
+      font-weight: bold;
+      color: #bbb;
+      text-transform: uppercase;
+      letter-spacing: .7px;
+      padding: 14px 14px 4px;
+      border-bottom: 1px solid #555;
+      margin-bottom: 6px;
+    }
+
+    .pad { padding: 0 14px; }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 14px;
+    }
+
+    .row label { font-size: 12px; cursor: pointer; }
+
+    input[type="checkbox"] { accent-color: #2d7dd2; cursor: pointer; }
+
+    .slider-label {
+      font-size: 11px;
+      color: #aaa;
+      margin-bottom: 3px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: #2d7dd2;
+      cursor: pointer;
+    }
+
+    .btn-sm {
+      background: #515658; color: #ddd; border: none;
+      padding: 5px 10px; border-radius: 4px; cursor: pointer;
+      font-size: 11px; width: 100%; margin-top: 6px;
+      transition: background .15s;
+    }
+    .btn-sm:hover { background: #6a6e70; }
+
+    select {
+      width: 100%;
+      background: #515658;
+      color: white;
+      border: none;
+      padding: 5px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    select:focus { outline: 2px solid #2d7dd2; }
+
+    .info-box {
+      background: #2b2b2b;
+      border-radius: 4px;
+      padding: 8px 10px;
+      font-family: 'Courier New', monospace;
+      font-size: 11px;
+      color: #999;
+      line-height: 1.7;
+      word-break: break-all;
+    }
+
+    /* ── Status bar ──────────────────────────────────────────── */
+    #statusbar {
+      background: #1a1a1a;
+      padding: 3px 10px;
+      font-size: 11px;
+      color: #777;
+      flex-shrink: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Toolbar ──────────────────────────────────────────────── -->
+<div id="toolbar">
+  <button class="btn-primary" id="btn-open">📂 Open NIfTI</button>
+  <input type="file" id="file-input" accept=".nii,.nii.gz" hidden />
+
+  <span class="sep">│</span>
+  <span style="font-size:12px;color:#aaa">View:</span>
+
+  <button class="btn-view" id="btn-axial">Axial</button>
+  <button class="btn-view" id="btn-coronal">Coronal</button>
+  <button class="btn-view" id="btn-sagittal">Sagittal</button>
+  <button class="btn-view active" id="btn-multi">Multi-planar</button>
+  <button class="btn-view" id="btn-3d">3D / MIP</button>
+</div>
+
+<!-- ── Main ─────────────────────────────────────────────────── -->
+<div id="main">
+
+  <!-- Canvas -->
+  <div id="canvas-wrap">
+    <canvas id="gl"></canvas>
+
+    <div id="drop-overlay">📂 &nbsp;파일을 여기에 드롭하세요</div>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      <span id="loading-msg">로딩 중…</span>
+    </div>
+
+    <div id="welcome">
+      <div class="icon">🧠</div>
+      <div class="title">MRI Multi-View Viewer</div>
+      <div class="hint">NIfTI 파일을 열거나 여기로 드래그하세요 (.nii / .nii.gz)</div>
+    </div>
+  </div>
+
+  <!-- Sidebar -->
+  <div id="sidebar">
+
+    <div class="section-title">Projection (3D View)</div>
+    <div class="row">
+      <input type="checkbox" id="chk-mip" />
+      <label for="chk-mip">MIP&ensp;<span style="color:#777;font-size:10px">(Maximum)</span></label>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="chk-minip" />
+      <label for="chk-minip">mIP&ensp;<span style="color:#777;font-size:10px">(Minimum)</span></label>
+    </div>
+
+    <div class="section-title">Display Range</div>
+    <div class="pad">
+      <div class="slider-label">
+        <span>Lower (vmin)</span>
+        <span id="lbl-vmin">0%</span>
+      </div>
+      <input type="range" id="sl-vmin" min="0" max="100" value="0" step="1" />
+
+      <div class="slider-label" style="margin-top:8px">
+        <span>Upper (vmax)</span>
+        <span id="lbl-vmax">100%</span>
+      </div>
+      <input type="range" id="sl-vmax" min="0" max="100" value="100" step="1" />
+
+      <button class="btn-sm" id="btn-reset-range">↺ Reset Range</button>
+    </div>
+
+    <div class="section-title">Colormap</div>
+    <div class="pad">
+      <select id="sel-colormap">
+        <option value="gray"    selected>Gray</option>
+        <option value="hot">Hot</option>
+        <option value="cool">Cool</option>
+        <option value="inferno">Inferno</option>
+        <option value="viridis">Viridis</option>
+        <option value="plasma">Plasma</option>
+        <option value="green">Green</option>
+        <option value="red">Red</option>
+      </select>
+    </div>
+
+    <div class="section-title">Options</div>
+    <div class="row">
+      <input type="checkbox" id="chk-crosshair" checked />
+      <label for="chk-crosshair">Show crosshair</label>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="chk-colorbar" />
+      <label for="chk-colorbar">Show colorbar</label>
+    </div>
+
+    <div class="section-title">File Info</div>
+    <div class="pad">
+      <div class="info-box" id="file-info">—</div>
+    </div>
+
+  </div><!-- /sidebar -->
+</div><!-- /main -->
+
+<!-- Status bar -->
+<div id="statusbar">Ready — NIfTI 파일을 열어 시작하세요.</div>
+
+<!-- ── Script ────────────────────────────────────────────────── -->
+<script>
+'use strict';
+
+// ── NiiVue 초기화 ────────────────────────────────────────────
+const nv = new niivue.Niivue({
+  show3Dcrosshair:       true,
+  backColor:             [0, 0, 0, 1],
+  crosshairColor:        [0.2, 0.9, 0.2, 0.85],
+  crosshairGap:          0,
+  dragAndDropEnabled:    false,      // 직접 구현
+  isNearestInterpolation: false,
+  multiplanarShowRender: 0,          // 0 = NEVER, 1 = AUTO, 2 = ALWAYS
+});
+
+(async () => {
+  await nv.attachToCanvas(document.getElementById('gl'));
+  nv.setSliceType(nv.sliceTypeMultiplanar);
+})();
+
+// ── 현재 볼륨 범위 저장 (window/level 계산용) ───────────────
+let _volRawMin  = 0;
+let _volRawSpan = 1;
+
+// ── 뷰 모드 버튼 ─────────────────────────────────────────────
+const VIEW_MAP = {
+  'btn-axial':    () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeAxial);       },
+  'btn-coronal':  () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeCoronal);     },
+  'btn-sagittal': () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeSagittal);    },
+  'btn-multi':    () => { nv.opts.multiplanarShowRender = 0; nv.setSliceType(nv.sliceTypeMultiplanar); },
+  'btn-3d':       () => { nv.opts.multiplanarShowRender = 2; nv.setSliceType(nv.sliceTypeRender);      },
+};
+
+Object.entries(VIEW_MAP).forEach(([id, fn]) => {
+  document.getElementById(id).addEventListener('click', () => {
+    document.querySelectorAll('.btn-view').forEach(b => b.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    fn();
+  });
+});
+
+// ── 파일 열기 ────────────────────────────────────────────────
+document.getElementById('btn-open').addEventListener('click', () => {
+  document.getElementById('file-input').click();
+});
+
+document.getElementById('file-input').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) loadFile(f);
+  e.target.value = '';  // 같은 파일 재선택 허용
+});
+
+async function loadFile(file) {
+  setLoading(true, `로딩 중: ${file.name}`);
+  try {
+    const url = URL.createObjectURL(file);
+    await nv.loadVolumes([{ url, name: file.name }]);
+    URL.revokeObjectURL(url);
+
+    // 볼륨 범위 저장
+    const vol = nv.volumes[0];
+    _volRawMin  = vol.cal_min ?? 0;
+    _volRawSpan = (vol.cal_max ?? 1) - _volRawMin || 1;
+
+    // 슬라이더 리셋
+    setSliderValues(0, 100);
+    updateSliderLabels();
+
+    // 컬러맵 적용
+    const cm = document.getElementById('sel-colormap').value;
+    nv.setColormap(vol.id, cm);
+
+    updateFileInfo(file, vol);
+    setStatus(`로드 완료: ${file.name}`);
+
+    document.getElementById('welcome').style.display = 'none';
+  } catch (err) {
+    console.error(err);
+    setStatus(`로드 실패: ${err.message}`);
+    alert(`로드 오류:\n${err.message}`);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Drag & Drop ──────────────────────────────────────────────
+const wrap    = document.getElementById('canvas-wrap');
+const overlay = document.getElementById('drop-overlay');
+let dragCounter = 0;
+
+wrap.addEventListener('dragenter', e => {
+  e.preventDefault();
+  dragCounter++;
+  overlay.classList.add('show');
+});
+wrap.addEventListener('dragleave', () => {
+  dragCounter--;
+  if (dragCounter <= 0) { dragCounter = 0; overlay.classList.remove('show'); }
+});
+wrap.addEventListener('dragover', e => e.preventDefault());
+wrap.addEventListener('drop', e => {
+  e.preventDefault();
+  dragCounter = 0;
+  overlay.classList.remove('show');
+  const f = e.dataTransfer.files[0];
+  if (f) loadFile(f);
+});
+
+// ── MIP / mIP 체크박스 ───────────────────────────────────────
+document.getElementById('chk-mip').addEventListener('change', e => {
+  if (e.target.checked) {
+    document.getElementById('chk-minip').checked = false;
+    // 3D 렌더 뷰로 전환 (NiiVue의 기본 3D는 MIP)
+    activateViewBtn('btn-3d');
+    nv.opts.multiplanarShowRender = 2;
+    nv.setSliceType(nv.sliceTypeRender);
+    nv.opts.isDepthPickMesh = true;
+  } else {
+    nv.drawScene();
+  }
+});
+
+document.getElementById('chk-minip').addEventListener('change', e => {
+  if (e.target.checked) {
+    document.getElementById('chk-mip').checked = false;
+    activateViewBtn('btn-3d');
+    nv.opts.multiplanarShowRender = 2;
+    nv.setSliceType(nv.sliceTypeRender);
+  } else {
+    nv.drawScene();
+  }
+});
+
+function activateViewBtn(id) {
+  document.querySelectorAll('.btn-view').forEach(b => b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+// ── Display Range 슬라이더 ───────────────────────────────────
+const slVmin = document.getElementById('sl-vmin');
+const slVmax = document.getElementById('sl-vmax');
+const lblVmin = document.getElementById('lbl-vmin');
+const lblVmax = document.getElementById('lbl-vmax');
+
+function setSliderValues(minPct, maxPct) {
+  slVmin.value = minPct;
+  slVmax.value = maxPct;
+}
+
+function updateSliderLabels() {
+  lblVmin.textContent = `${slVmin.value}%`;
+  lblVmax.textContent = `${slVmax.value}%`;
+}
+
+function applyRange() {
+  if (!nv.volumes?.length) return;
+  const vol = nv.volumes[0];
+  const minPct = parseFloat(slVmin.value) / 100;
+  const maxPct = parseFloat(slVmax.value) / 100;
+  vol.cal_min = _volRawMin + minPct * _volRawSpan;
+  vol.cal_max = _volRawMin + maxPct * _volRawSpan;
+  nv.updateGLVolume();
+  updateSliderLabels();
+}
+
+slVmin.addEventListener('input', () => {
+  if (+slVmin.value >= +slVmax.value) slVmin.value = +slVmax.value - 1;
+  applyRange();
+});
+slVmax.addEventListener('input', () => {
+  if (+slVmax.value <= +slVmin.value) slVmax.value = +slVmin.value + 1;
+  applyRange();
+});
+
+document.getElementById('btn-reset-range').addEventListener('click', () => {
+  setSliderValues(0, 100);
+  applyRange();
+});
+
+// ── Colormap ─────────────────────────────────────────────────
+document.getElementById('sel-colormap').addEventListener('change', e => {
+  if (!nv.volumes?.length) return;
+  nv.setColormap(nv.volumes[0].id, e.target.value);
+});
+
+// ── Options ──────────────────────────────────────────────────
+document.getElementById('chk-crosshair').addEventListener('change', e => {
+  nv.opts.crosshairWidth = e.target.checked ? 1 : 0;
+  nv.drawScene();
+});
+
+document.getElementById('chk-colorbar').addEventListener('change', e => {
+  nv.opts.isColorbar = e.target.checked;
+  nv.drawScene();
+});
+
+// ── File Info ─────────────────────────────────────────────────
+function updateFileInfo(file, vol) {
+  const hdr  = vol?.hdr;
+  const dims = hdr?.dims   ?? [];
+  const pix  = hdr?.pixDims ?? [];
+  const nx   = dims[1] ?? '?';
+  const ny   = dims[2] ?? '?';
+  const nz   = dims[3] ?? '?';
+  const dx   = pix[1]?.toFixed(2) ?? '?';
+  const dy   = pix[2]?.toFixed(2) ?? '?';
+  const dz   = pix[3]?.toFixed(2) ?? '?';
+  const cmin = vol?.cal_min?.toFixed(1) ?? '?';
+  const cmax = vol?.cal_max?.toFixed(1) ?? '?';
+
+  document.getElementById('file-info').textContent =
+    `Name  : ${file.name}\n` +
+    `Shape : ${nx} × ${ny} × ${nz}\n` +
+    `Voxel : ${dx} × ${dy} × ${dz} mm\n` +
+    `Range : ${cmin} – ${cmax}`;
+}
+
+// ── Helpers ──────────────────────────────────────────────────
+function setLoading(show, msg = '') {
+  const el = document.getElementById('loading');
+  document.getElementById('loading-msg').textContent = msg;
+  el.classList.toggle('show', show);
+}
+
+function setStatus(msg) {
+  document.getElementById('statusbar').textContent = msg;
+}
+</script>
+</body>
+</html>
